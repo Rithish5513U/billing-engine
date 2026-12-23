@@ -9,11 +9,13 @@ import com.rithish.billing.entity.Invoice;
 import com.rithish.billing.entity.Invoice.Status;
 import com.rithish.billing.entity.Payment;
 import com.rithish.billing.entity.Payment.PaymentStatus;
+import com.rithish.billing.entity.WebhookEvent;
 import com.rithish.billing.exception.ApiException;
 import com.rithish.billing.repository.CustomerRepository;
 import com.rithish.billing.repository.IdempotencyKeyRepository;
 import com.rithish.billing.repository.InvoiceRepository;
 import com.rithish.billing.repository.PaymentRepository;
+import com.rithish.billing.repository.WebhookEventRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -40,6 +42,7 @@ public class PaymentService {
   private final CustomerRepository customerRepository;
   private final StringRedisTemplate redisTemplate;
   private final PaymentGatewaySimulator paymentGatewaySimulator;
+  private final WebhookEventRepository webhookEventRepository;
 
   @Transactional
   public PayOutcome payInvoice(UUID invoiceId, String idempotencyKey, PayRequest request) {
@@ -94,6 +97,17 @@ public class PaymentService {
     Payment savedPayment = paymentRepository.save(payment);
 
     invoiceRepository.save(invoice);
+
+    WebhookEvent webhookEvent = new WebhookEvent();
+    webhookEvent.setCustomerId(invoice.getCustomerId());
+    webhookEvent.setEventType(paymentStatus == PaymentStatus.SUCCEEDED
+        ? WebhookEvent.EventType.INVOICE_PAID : WebhookEvent.EventType.INVOICE_PAYMENT_FAILED);
+    webhookEvent.setPayload(buildWebhookPayload(savedPayment, invoice));
+    webhookEvent.setTargetUrl(customer.getWebhookUrl());
+    webhookEvent.setStatus(WebhookEvent.Status.PENDING);
+    webhookEvent.setAttemptCount(0);
+    webhookEvent.setNextRetryAt(LocalDateTime.now());
+    webhookEventRepository.save(webhookEvent);
 
     IdempotencyKey idem = new IdempotencyKey();
     idem.setKey(idempotencyKey);
@@ -156,6 +170,12 @@ public class PaymentService {
   private String buildResponseBody(Payment payment, Invoice invoice) {
     return "{\"paymentId\":\"" + payment.getId() + "\",\"invoiceId\":\"" + invoice.getId() +
         "\",\"status\":\"" + payment.getStatus() + "\",\"amountCents\":" + payment.getAmountCents() + "}";
+  }
+
+  private String buildWebhookPayload(Payment payment, Invoice invoice) {
+    return "{\"event\":\"payment." + (payment.getStatus() == PaymentStatus.SUCCEEDED ? "succeeded" : "failed") +
+        "\",\"invoiceId\":\"" + invoice.getId() + "\",\"paymentId\":\"" + payment.getId() +
+        "\",\"amountCents\":" + payment.getAmountCents() + ",\"status\":\"" + payment.getStatus() + "\"}";
   }
 
   private void saveToRedis(String idempotencyKey, String requestHash, IdempotencyKey idem) {
