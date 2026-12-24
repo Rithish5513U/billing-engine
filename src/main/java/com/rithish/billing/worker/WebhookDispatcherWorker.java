@@ -48,6 +48,7 @@ public class WebhookDispatcherWorker {
 
       if (event.getTargetUrl() == null || secret == null) {
         markDead(event, "missing webhook url or secret");
+        webhookEventRepository.save(event);
         return;
       }
 

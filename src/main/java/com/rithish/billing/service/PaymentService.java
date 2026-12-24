@@ -29,6 +29,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.request.RequestContextHolder;
 
 @Service
 @RequiredArgsConstructor
@@ -63,6 +64,11 @@ public class PaymentService {
 
     Invoice invoice = invoiceRepository.findByIdForUpdate(invoiceId)
         .orElseThrow(() -> new ApiException("NOT_FOUND", "invoice not found: " + invoiceId));
+
+    UUID apiKeyCustomerId = getCustomerIdFromRequest();
+    if (apiKeyCustomerId != null && !apiKeyCustomerId.equals(invoice.getCustomerId())) {
+      throw new ApiException("FORBIDDEN", "customer does not own this invoice");
+    }
 
     if (invoice.getStatus() != Status.OPEN) {
       throw new ApiException("BAD_REQUEST", "invoice is not in OPEN status: " + invoiceId);
@@ -132,6 +138,25 @@ public class PaymentService {
     return new PayOutcome(HttpStatus.valueOf(httpStatus), response);
   }
 
+  private UUID getCustomerIdFromRequest() {
+    var attrs = RequestContextHolder.currentRequestAttributes();
+    if (attrs == null) {
+      return null;
+    }
+    Object customerId = attrs.getAttribute("billing.customerId", 0);
+    if (customerId instanceof UUID) {
+      return (UUID) customerId;
+    }
+    if (customerId instanceof String) {
+      try {
+        return UUID.fromString((String) customerId);
+      } catch (IllegalArgumentException e) {
+        return null;
+      }
+    }
+    return null;
+  }
+
   private Optional<IdempotencyKey> checkRedis(String idempotencyKey, String requestHash) {
     String redisKey = REDIS_KEY_PREFIX + idempotencyKey;
     String value = redisTemplate.opsForValue().get(redisKey);
@@ -173,9 +198,8 @@ public class PaymentService {
   }
 
   private String buildWebhookPayload(Payment payment, Invoice invoice) {
-    return "{\"event\":\"payment." + (payment.getStatus() == PaymentStatus.SUCCEEDED ? "succeeded" : "failed") +
-        "\",\"invoiceId\":\"" + invoice.getId() + "\",\"paymentId\":\"" + payment.getId() +
-        "\",\"amountCents\":" + payment.getAmountCents() + ",\"status\":\"" + payment.getStatus() + "\"}";
+    String eventType = payment.getStatus() == PaymentStatus.SUCCEEDED ? "succeeded" : "failed";
+    return "{\"event\":\"payment.\"" + eventType + "\",\"invoiceId\":\"" + invoice.getId() + "\",\"paymentId\":\"" + payment.getId() + "\",\"amountCents\":" + payment.getAmountCents() + ",\"status\":\"" + payment.getStatus() + "\"}";
   }
 
   private void saveToRedis(String idempotencyKey, String requestHash, IdempotencyKey idem) {
@@ -191,14 +215,30 @@ public class PaymentService {
   }
 
   private String extractJsonField(String json, String field) {
-    String pattern = "\"" + field + "\":\"";
-    int start = json.indexOf(pattern);
-    if (start < 0) {
-      return "";
+    String quotedPattern = "\"" + field + "\":\"";
+    int start = json.indexOf(quotedPattern);
+    if (start >= 0) {
+      start += quotedPattern.length();
+      int end = json.indexOf("\"", start);
+      return end < 0 ? "" : json.substring(start, end);
     }
-    start += pattern.length();
-    int end = json.indexOf("\"", start);
-    return end < 0 ? "" : json.substring(start, end);
+    String numericPattern = "\"" + field + "\":";
+    start = json.indexOf(numericPattern);
+    if (start >= 0) {
+      start += numericPattern.length();
+      int endComma = json.indexOf(",", start);
+      int endBrace = json.indexOf("}", start);
+      int end;
+      if (endComma < 0) {
+        end = endBrace;
+      } else if (endBrace < 0) {
+        end = endComma;
+      } else {
+        end = Math.min(endComma, endBrace);
+      }
+      return end < 0 ? json.substring(start) : json.substring(start, end);
+    }
+    return "";
   }
 
   private IdempotencyKey parseIdempotencyKey(String json) {

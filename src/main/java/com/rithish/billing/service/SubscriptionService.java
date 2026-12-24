@@ -1,6 +1,5 @@
 package com.rithish.billing.service;
 
-import com.rithish.billing.dto.InvoiceResponse;
 import com.rithish.billing.dto.SubscriptionResponse;
 import com.rithish.billing.entity.Invoice;
 import com.rithish.billing.entity.Plan;
@@ -16,6 +15,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.request.RequestContextHolder;
 
 @Service
 @RequiredArgsConstructor
@@ -28,6 +28,10 @@ public class SubscriptionService {
 
   @Transactional
   public SubscriptionResponse createSubscription(UUID customerId, UUID planId) {
+    UUID apiKeyCustomerId = getCustomerIdFromRequest();
+    if (apiKeyCustomerId != null && !apiKeyCustomerId.equals(customerId)) {
+      throw new ApiException("FORBIDDEN", "customer does not own this subscription");
+    }
     if (!customerRepository.existsById(customerId)) {
       throw new ApiException("NOT_FOUND", "customer not found: " + customerId);
     }
@@ -59,6 +63,11 @@ public class SubscriptionService {
     Subscription subscription = subscriptionRepository.findById(subscriptionId)
         .orElseThrow(() -> new ApiException("NOT_FOUND", "subscription not found: " + subscriptionId));
 
+    UUID apiKeyCustomerId = getCustomerIdFromRequest();
+    if (apiKeyCustomerId != null && !apiKeyCustomerId.equals(subscription.getCustomerId())) {
+      throw new ApiException("FORBIDDEN", "customer does not own this subscription");
+    }
+
     Plan newPlan = planRepository.findById(newPlanId)
         .orElseThrow(() -> new ApiException("NOT_FOUND", "plan not found: " + newPlanId));
 
@@ -72,9 +81,33 @@ public class SubscriptionService {
     Subscription subscription = subscriptionRepository.findById(subscriptionId)
         .orElseThrow(() -> new ApiException("NOT_FOUND", "subscription not found: " + subscriptionId));
 
+    UUID apiKeyCustomerId = getCustomerIdFromRequest();
+    if (apiKeyCustomerId != null && !apiKeyCustomerId.equals(subscription.getCustomerId())) {
+      throw new ApiException("FORBIDDEN", "customer does not own this subscription");
+    }
+
     subscription.setStatus(Subscription.Status.CANCELED);
     Subscription saved = subscriptionRepository.save(subscription);
     return toResponse(saved);
+  }
+
+  private UUID getCustomerIdFromRequest() {
+    var attrs = RequestContextHolder.currentRequestAttributes();
+    if (attrs == null) {
+      return null;
+    }
+    Object customerId = attrs.getAttribute("billing.customerId", 0);
+    if (customerId instanceof UUID) {
+      return (UUID) customerId;
+    }
+    if (customerId instanceof String) {
+      try {
+        return UUID.fromString((String) customerId);
+      } catch (IllegalArgumentException e) {
+        return null;
+      }
+    }
+    return null;
   }
 
   private SubscriptionResponse toResponse(Subscription subscription) {

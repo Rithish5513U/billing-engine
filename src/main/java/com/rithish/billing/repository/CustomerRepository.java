@@ -11,5 +11,7 @@ public interface CustomerRepository extends JpaRepository<Customer, UUID> {
 
   Optional<Customer> findByEmail(String email);
 
+  Optional<Customer> findByApiKeyHash(String apiKeyHash);
+
   boolean existsByEmail(String email);
 }
