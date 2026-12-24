@@ -35,28 +35,17 @@ A subscription & billing backend built with **Java 21**, **Spring Boot 4.2.1**, 
 
 ```mermaid
 erDiagram
-    users ||--o{ customers : "has"
-    customers ||--o{ subscriptions : "owns"
-    customers ||--o{ invoices : "owns"
-    customers ||--o{ payments : "makes"
-    customers ||--o{ webhook_events : "receives"
-    plans ||--o{ subscriptions : "defines"
-    subscriptions ||--o{ invoices : "generates"
-    invoices ||--o{ payments : "has"
-    invoices ||--o{ webhook_events : "triggers"
-
-    users {
-        UUID id PK
-        string email UK
-        string password_hash
-        string role "ROLE_USER / ROLE_ADMIN"
-        UUID customer_id FK nullable
-        datetime created_at
-        datetime updated_at
-    }
+    customers ||--o{ subscriptions : owns
+    customers ||--o{ invoices : owns
+    customers ||--o{ payments : makes
+    customers ||--o{ webhook_events : receives
+    plans ||--o{ subscriptions : defines
+    subscriptions ||--o{ invoices : generates
+    invoices ||--o{ payments : has
+    invoices ||--o{ webhook_events : triggers
 
     customers {
-        UUID id PK
+        uuid id PK
         string email UK
         string name
         string api_key_hash UK
@@ -66,45 +55,45 @@ erDiagram
     }
 
     plans {
-        UUID id PK
+        uuid id PK
         string code UK
         string name
-        long price_cents
-        enum billing_cycle "MONTHLY / YEARLY"
+        bigint price_cents
+        string billing_cycle
         boolean active
         datetime created_at
     }
 
     subscriptions {
-        UUID id PK
-        UUID customer_id FK
-        UUID plan_id FK
-        enum status "ACTIVE / PAST_DUE / CANCELED"
+        uuid id PK
+        uuid customer_id FK
+        uuid plan_id FK
+        string status
         datetime current_period_start
         datetime current_period_end
-        int version "@Version optimistic lock"
+        int version
         datetime created_at
         datetime updated_at
     }
 
     invoices {
-        UUID id PK
-        UUID subscription_id FK
-        UUID customer_id FK
-        long amount_cents
-        enum status "OPEN / PAID / VOID"
+        uuid id PK
+        uuid subscription_id FK
+        uuid customer_id FK
+        bigint amount_cents
+        string status
         datetime due_date
-        int version "@Version optimistic lock"
+        int version
         datetime created_at
         datetime updated_at
     }
 
     payments {
-        UUID id PK
-        UUID invoice_id FK
-        UUID customer_id FK
-        long amount_cents
-        enum status "SUCCEEDED / FAILED"
+        uuid id PK
+        uuid invoice_id FK
+        uuid customer_id FK
+        bigint amount_cents
+        string status
         string idempotency_key UK
         datetime created_at
     }
@@ -119,12 +108,12 @@ erDiagram
     }
 
     webhook_events {
-        UUID id PK
-        UUID customer_id FK
-        enum event_type "INVOICE_PAID / INVOICE_PAYMENT_FAILED"
+        uuid id PK
+        uuid customer_id FK
+        string event_type
         jsonb payload
         string target_url
-        enum status "PENDING / DELIVERED / DEAD"
+        string status
         int attempt_count
         datetime next_retry_at
         string last_error
