@@ -1,6 +1,6 @@
 # Mini Subscription & Billing Engine
 
-A production-style, B2B SaaS subscription & billing backend (Chargebee-inspired) built with **Java 21**, **Spring Boot 4.2.1**, **PostgreSQL 16**, and **Redis 7**. Uses dummy currency and simulated payments — no live Stripe/Razorpay integrations, no real card numbers.
+A subscription & billing backend built with **Java 21**, **Spring Boot 4.2.1**, **PostgreSQL 16**, and **Redis 7**. Uses dummy currency and simulated payments — no live Stripe/Razorpay integrations, no real card numbers.
 
 ## Table of Contents
 - [Architecture Highlights](#architecture-highlights)
