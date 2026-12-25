@@ -8,7 +8,7 @@ A subscription & billing backend built with **Java 21**, **Spring Boot 4.2.1**, 
 - [Auth Model](#auth-model)
 - [Local Setup](#local-setup)
 - [API Endpoints](#api-endpoints)
-- [Curl Examples — Full Flow](#curl-examples---full-flow)
+- [Curl Examples Full Flow](#curl-examples-full-flow)
 - [Design Decisions & Future Evolution (v2)](#design-decisions--future-evolution-v2)
 - [Tech Stack](#tech-stack)
 
@@ -132,9 +132,6 @@ Used for operator setup: `POST /api/v1/customers` and `POST /api/v1/plans`. The 
 ### Hashed `X-API-Key` (Billing Routes)
 Used for machine-to-machine billing API: `POST /api/v1/subscriptions`, `POST /api/v1/subscriptions/{id}/upgrade`, `GET /api/v1/customers/{id}/invoices`, `POST /api/v1/invoices/{id}/pay`, and related endpoints. Customers are created with a raw API key (returned once), and only the SHA-256 hash is stored in the database. The filter validates the key, extracts the customer ID, and enforces tenant ownership — a key belonging to customer A cannot access customer B's resources (`403 Forbidden`).
 
-### JWT / Human Login
-Intentionally **out of scope for v1**. No `/api/v1/auth/register` or `/api/v1/auth/login` endpoints exist. The `users` table is retained in the schema as a future placeholder for operator JWT auth (RBAC, `ROLE_ADMIN`, etc.) but is not wired into any code path.
-
 ---
 
 ## Local Setup
@@ -214,7 +211,7 @@ export BILLING_ADMIN_KEY="my-secret-admin-key"
 
 ---
 
-## Curl Examples — Full Flow
+## Curl Examples Full Flow
 
 ### 1. Create a plan (setup — X-Admin-Key)
 ```bash
@@ -340,7 +337,7 @@ done
 **How:** All amounts are stored and transmitted as `long` cents. Display logic divides by 100 for presentation.
 
 ### Future Evolution (v2)
-- **JWT Auth:** Add `/api/v1/auth/register` and `/api/v1/auth/login` using `JwtEncoder`/`JwtDecoder` with BCrypt-hashed passwords. Wire up the `users` table for operator RBAC (`ROLE_ADMIN`, `ROLE_USER`).
+- **JWT Auth:** Add `/api/v1/auth/register` and `/api/v1/auth/login` using `JwtEncoder`/`JwtDecoder` with BCrypt-hashed passwords. Introduce new `users` table for operator RBAC (`ROLE_ADMIN`, `ROLE_USER`).
 - **Multi-tenancy:** Add `organizations` table with `organization_id` foreign key on `customers`, `plans`, `subscriptions`, `invoices`, `payments`. Scope all queries by `organization_id` for true multi-tenant isolation.
 - **API Key Rotation:** Implement `POST /api/v1/customers/{id}/api-key/rotate` (JWT required per spec).
 - **Event-driven Webhooks:** Replace polling with Spring `ApplicationEvent` after transaction commit, keeping a scheduled sweeper for crash recovery.
