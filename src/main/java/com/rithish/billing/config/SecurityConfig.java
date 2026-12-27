@@ -34,6 +34,8 @@ public class SecurityConfig {
             .requestMatchers("/actuator/health").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/v1/plans").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/v1/plans/**").permitAll()
+            .requestMatchers(HttpMethod.POST, "/api/v1/plans").permitAll()
+            .requestMatchers(HttpMethod.POST, "/api/v1/customers").permitAll()
             .anyRequest().authenticated()
         )
         .addFilterBefore(adminKeyFilter, UsernamePasswordAuthenticationFilter.class)

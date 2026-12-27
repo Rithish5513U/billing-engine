@@ -4,6 +4,7 @@ import com.rithish.billing.dto.CustomerRequest;
 import com.rithish.billing.dto.CustomerResponse;
 import com.rithish.billing.exception.ApiException;
 import com.rithish.billing.service.CustomerService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -25,6 +26,21 @@ public class CustomerController {
     this.customerService = customerService;
   }
 
+  private UUID getCallerCustomerId(HttpServletRequest request) {
+    Object attr = request.getAttribute("billing.customerId");
+    if (attr instanceof UUID) {
+      return (UUID) attr;
+    }
+    if (attr instanceof String) {
+      try {
+        return UUID.fromString((String) attr);
+      } catch (IllegalArgumentException e) {
+        return null;
+      }
+    }
+    return null;
+  }
+
   @PostMapping
   public ResponseEntity<CustomerResponse> createCustomer(@Valid @RequestBody CustomerRequest request) {
     CustomerResponse response = customerService.createCustomer(request);
@@ -34,6 +50,13 @@ public class CustomerController {
   @GetMapping("/{id}")
   public ResponseEntity<CustomerResponse> getCustomer(@PathVariable UUID id) {
     CustomerResponse response = customerService.getCustomer(id);
+    return ResponseEntity.ok(response);
+  }
+
+  @GetMapping("/me")
+  public ResponseEntity<CustomerResponse> getMyCustomer(HttpServletRequest request) {
+    UUID callerCustomerId = getCallerCustomerId(request);
+    CustomerResponse response = customerService.getCustomerByCallerId(callerCustomerId);
     return ResponseEntity.ok(response);
   }
 }

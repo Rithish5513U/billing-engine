@@ -66,6 +66,23 @@ public class CustomerService {
         customer.getCreatedAt());
   }
 
+  @Transactional(readOnly = true)
+  public CustomerResponse getCustomerByCallerId(UUID callerCustomerId) {
+    if (callerCustomerId == null) {
+      throw new ApiException("UNAUTHORIZED", "missing authentication");
+    }
+    Customer customer = customerRepository
+        .findById(callerCustomerId)
+        .orElseThrow(() -> new ApiException("NOT_FOUND", "customer not found: " + callerCustomerId));
+
+    return new CustomerResponse(
+        customer.getId(),
+        customer.getEmail(),
+        customer.getName(),
+        null,
+        customer.getCreatedAt());
+  }
+
   private String generateUniqueApiKey() {
     for (int i = 0; i < MAX_API_KEY_RETRIES; i++) {
       String rawApiKey = generateApiKey();

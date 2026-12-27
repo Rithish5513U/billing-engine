@@ -143,4 +143,40 @@ class CustomerServiceTest {
 
     customerService.createCustomer(requestWithWebhook);
   }
+
+  @Test
+  void shouldGetCustomerByCallerId() {
+    Customer saved = new Customer();
+    saved.setId(customerId);
+    saved.setEmail("alice@example.com");
+    saved.setName("Alice Smith");
+    saved.setApiKeyHash("some-hash");
+    saved.setCreatedAt(LocalDateTime.now());
+
+    lenient().when(customerRepository.findById(customerId)).thenReturn(Optional.of(saved));
+
+    CustomerResponse response = customerService.getCustomerByCallerId(customerId);
+
+    assertThat(response.id()).isEqualTo(customerId);
+    assertThat(response.email()).isEqualTo("alice@example.com");
+    assertThat(response.name()).isEqualTo("Alice Smith");
+    assertThat(response.apiKey()).isNull(); // Raw key never returned again
+  }
+
+  @Test
+  void shouldThrowUnauthorizedWhenCallerIdIsNull() {
+    assertThatThrownBy(() -> customerService.getCustomerByCallerId(null))
+        .isInstanceOf(ApiException.class)
+        .satisfies(ex -> assertThat(((ApiException) ex).getCode()).isEqualTo("UNAUTHORIZED"));
+  }
+
+  @Test
+  void shouldThrowNotFoundWhenCallerIdCustomerDoesNotExist() {
+    UUID nonExistentId = UUID.randomUUID();
+    lenient().when(customerRepository.findById(nonExistentId)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> customerService.getCustomerByCallerId(nonExistentId))
+        .isInstanceOf(ApiException.class)
+        .satisfies(ex -> assertThat(((ApiException) ex).getCode()).isEqualTo("NOT_FOUND"));
+  }
 }
