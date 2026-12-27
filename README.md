@@ -226,7 +226,7 @@ curl -X POST http://localhost:8080/api/v1/plans \
 curl -X POST http://localhost:8080/api/v1/customers \
   -H "X-Admin-Key: my-secret-admin-key" \
   -H "Content-Type: application/json" \
-  -d '{"email":"alice@example.com","name":"Alice Smith"}'
+  -d '{"email":"alice@example.com","name":"Alice Smith","webhookUrl":"https://alice.example.com/webhook","webhookSecret":"whsec_alice123"}'
 ```
 
 Response:
@@ -240,7 +240,7 @@ Response:
 }
 ```
 
-> The raw API key is shown **once** on creation. Store it securely — only the SHA-256 hash is kept in the database.
+> The raw API key is returned **only once** in the creation response. Store it securely — only the SHA-256 hash is stored in the database, and subsequent `GET /api/v1/customers/{id}` responses will not include it.
 
 ### 3. Create a subscription (billing — X-API-Key)
 ```bash
@@ -356,4 +356,3 @@ done
 - **Lombok** — boilerplate reduction
 - **springdoc-openapi** — Swagger UI
 - **Docker Compose** — local infrastructure
-
