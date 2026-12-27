@@ -15,7 +15,9 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClientException;
 
 @Component
 @RequiredArgsConstructor
@@ -38,7 +40,8 @@ public class WebhookDispatcherWorker {
     }
   }
 
-  private void dispatch(WebhookEvent event) {
+  @Transactional
+  public void dispatch(WebhookEvent event) {
     event.setAttemptCount(event.getAttemptCount() + 1);
 
     try {
@@ -67,8 +70,10 @@ public class WebhookDispatcherWorker {
       } else {
         handleFailure(event, "HTTP " + response.getStatusCode());
       }
+    } catch (RestClientException e) {
+      handleFailure(event, "connection error: " + e.getMessage());
     } catch (Exception e) {
-      handleFailure(event, e.getMessage());
+      handleFailure(event, "unexpected error: " + e.getMessage());
     }
 
     webhookEventRepository.save(event);

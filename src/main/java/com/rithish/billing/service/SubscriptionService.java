@@ -15,7 +15,6 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.context.request.RequestContextHolder;
 
 @Service
 @RequiredArgsConstructor
@@ -27,9 +26,8 @@ public class SubscriptionService {
   private final PlanRepository planRepository;
 
   @Transactional
-  public SubscriptionResponse createSubscription(UUID customerId, UUID planId) {
-    UUID apiKeyCustomerId = getCustomerIdFromRequest();
-    if (apiKeyCustomerId != null && !apiKeyCustomerId.equals(customerId)) {
+  public SubscriptionResponse createSubscription(UUID customerId, UUID planId, UUID callerCustomerId) {
+    if (callerCustomerId != null && !callerCustomerId.equals(customerId)) {
       throw new ApiException("FORBIDDEN", "customer does not own this subscription");
     }
     if (!customerRepository.existsById(customerId)) {
@@ -39,12 +37,17 @@ public class SubscriptionService {
     Plan plan = planRepository.findById(planId)
         .orElseThrow(() -> new ApiException("NOT_FOUND", "plan not found: " + planId));
 
+    LocalDateTime now = LocalDateTime.now();
+    LocalDateTime periodEnd = plan.getBillingCycle() == Plan.BillingCycle.YEARLY
+        ? now.plus(1, ChronoUnit.YEARS)
+        : now.plus(1, ChronoUnit.MONTHS);
+
     Subscription subscription = new Subscription();
     subscription.setCustomerId(customerId);
     subscription.setPlanId(planId);
     subscription.setStatus(Subscription.Status.ACTIVE);
-    subscription.setCurrentPeriodStart(LocalDateTime.now());
-    subscription.setCurrentPeriodEnd(LocalDateTime.now().plus(1, ChronoUnit.MONTHS));
+    subscription.setCurrentPeriodStart(now);
+    subscription.setCurrentPeriodEnd(periodEnd);
     Subscription savedSubscription = subscriptionRepository.save(subscription);
 
     Invoice invoice = new Invoice();
@@ -52,19 +55,18 @@ public class SubscriptionService {
     invoice.setCustomerId(customerId);
     invoice.setAmountCents(plan.getPriceCents());
     invoice.setStatus(Invoice.Status.OPEN);
-    invoice.setDueDate(LocalDateTime.now().plus(7, ChronoUnit.DAYS));
+    invoice.setDueDate(now.plus(7, ChronoUnit.DAYS));
     invoiceRepository.save(invoice);
 
     return toResponse(savedSubscription);
   }
 
   @Transactional
-  public SubscriptionResponse upgradeSubscription(UUID subscriptionId, UUID newPlanId) {
+  public SubscriptionResponse upgradeSubscription(UUID subscriptionId, UUID newPlanId, UUID callerCustomerId) {
     Subscription subscription = subscriptionRepository.findById(subscriptionId)
         .orElseThrow(() -> new ApiException("NOT_FOUND", "subscription not found: " + subscriptionId));
 
-    UUID apiKeyCustomerId = getCustomerIdFromRequest();
-    if (apiKeyCustomerId != null && !apiKeyCustomerId.equals(subscription.getCustomerId())) {
+    if (callerCustomerId != null && !callerCustomerId.equals(subscription.getCustomerId())) {
       throw new ApiException("FORBIDDEN", "customer does not own this subscription");
     }
 
@@ -77,37 +79,17 @@ public class SubscriptionService {
   }
 
   @Transactional
-  public SubscriptionResponse cancelSubscription(UUID subscriptionId) {
+  public SubscriptionResponse cancelSubscription(UUID subscriptionId, UUID callerCustomerId) {
     Subscription subscription = subscriptionRepository.findById(subscriptionId)
         .orElseThrow(() -> new ApiException("NOT_FOUND", "subscription not found: " + subscriptionId));
 
-    UUID apiKeyCustomerId = getCustomerIdFromRequest();
-    if (apiKeyCustomerId != null && !apiKeyCustomerId.equals(subscription.getCustomerId())) {
+    if (callerCustomerId != null && !callerCustomerId.equals(subscription.getCustomerId())) {
       throw new ApiException("FORBIDDEN", "customer does not own this subscription");
     }
 
     subscription.setStatus(Subscription.Status.CANCELED);
     Subscription saved = subscriptionRepository.save(subscription);
     return toResponse(saved);
-  }
-
-  private UUID getCustomerIdFromRequest() {
-    var attrs = RequestContextHolder.currentRequestAttributes();
-    if (attrs == null) {
-      return null;
-    }
-    Object customerId = attrs.getAttribute("billing.customerId", 0);
-    if (customerId instanceof UUID) {
-      return (UUID) customerId;
-    }
-    if (customerId instanceof String) {
-      try {
-        return UUID.fromString((String) customerId);
-      } catch (IllegalArgumentException e) {
-        return null;
-      }
-    }
-    return null;
   }
 
   private SubscriptionResponse toResponse(Subscription subscription) {

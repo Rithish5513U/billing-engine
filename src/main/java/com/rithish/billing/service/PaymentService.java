@@ -1,5 +1,9 @@
 package com.rithish.billing.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.rithish.billing.dto.PaymentResponse;
 import com.rithish.billing.dto.PayOutcome;
 import com.rithish.billing.dto.PayRequest;
@@ -22,6 +26,8 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -29,13 +35,18 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.context.request.RequestContextHolder;
 
 @Service
 @RequiredArgsConstructor
 public class PaymentService {
 
   private static final String REDIS_KEY_PREFIX = "idem:";
+  private static final ObjectMapper objectMapper = new ObjectMapper();
+
+  static {
+    objectMapper.registerModule(new JavaTimeModule());
+    objectMapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+  }
 
   private final InvoiceRepository invoiceRepository;
   private final PaymentRepository paymentRepository;
@@ -46,7 +57,7 @@ public class PaymentService {
   private final WebhookEventRepository webhookEventRepository;
 
   @Transactional
-  public PayOutcome payInvoice(UUID invoiceId, String idempotencyKey, PayRequest request) {
+  public PayOutcome payInvoice(UUID invoiceId, String idempotencyKey, PayRequest request, UUID callerCustomerId) {
     String requestHash = hashRequest(invoiceId, idempotencyKey, request);
 
     Optional<IdempotencyKey> cached = checkRedis(idempotencyKey, requestHash);
@@ -65,8 +76,7 @@ public class PaymentService {
     Invoice invoice = invoiceRepository.findByIdForUpdate(invoiceId)
         .orElseThrow(() -> new ApiException("NOT_FOUND", "invoice not found: " + invoiceId));
 
-    UUID apiKeyCustomerId = getCustomerIdFromRequest();
-    if (apiKeyCustomerId != null && !apiKeyCustomerId.equals(invoice.getCustomerId())) {
+    if (callerCustomerId != null && !callerCustomerId.equals(invoice.getCustomerId())) {
       throw new ApiException("FORBIDDEN", "customer does not own this invoice");
     }
 
@@ -138,25 +148,6 @@ public class PaymentService {
     return new PayOutcome(HttpStatus.valueOf(httpStatus), response);
   }
 
-  private UUID getCustomerIdFromRequest() {
-    var attrs = RequestContextHolder.currentRequestAttributes();
-    if (attrs == null) {
-      return null;
-    }
-    Object customerId = attrs.getAttribute("billing.customerId", 0);
-    if (customerId instanceof UUID) {
-      return (UUID) customerId;
-    }
-    if (customerId instanceof String) {
-      try {
-        return UUID.fromString((String) customerId);
-      } catch (IllegalArgumentException e) {
-        return null;
-      }
-    }
-    return null;
-  }
-
   private Optional<IdempotencyKey> checkRedis(String idempotencyKey, String requestHash) {
     String redisKey = REDIS_KEY_PREFIX + idempotencyKey;
     String value = redisTemplate.opsForValue().get(redisKey);
@@ -182,72 +173,72 @@ public class PaymentService {
   }
 
   private PaymentResponse toResponseFromCache(IdempotencyKey idem) {
-    return new PaymentResponse(
-        UUID.fromString(extractJsonField(idem.getResponseBody(), "paymentId")),
-        UUID.fromString(extractJsonField(idem.getResponseBody(), "invoiceId")),
+    try {
+      JsonNode node = objectMapper.readTree(idem.getResponseBody());
+      return new PaymentResponse(
+        UUID.fromString(node.get("paymentId").asText()),
+        UUID.fromString(node.get("invoiceId").asText()),
         null,
-        Long.valueOf(extractJsonField(idem.getResponseBody(), "amountCents")),
-        PaymentStatus.valueOf(extractJsonField(idem.getResponseBody(), "status")),
+        node.get("amountCents").asLong(),
+        PaymentStatus.valueOf(node.get("status").asText()),
         null,
         null);
+    } catch (Exception e) {
+      throw new ApiException("INTERNAL_SERVER_ERROR", "failed to parse cached response");
+    }
   }
 
   private String buildResponseBody(Payment payment, Invoice invoice) {
-    return "{\"paymentId\":\"" + payment.getId() + "\",\"invoiceId\":\"" + invoice.getId() +
-        "\",\"status\":\"" + payment.getStatus() + "\",\"amountCents\":" + payment.getAmountCents() + "}";
+    try {
+      Map<String, Object> map = new LinkedHashMap<>();
+      map.put("paymentId", payment.getId());
+      map.put("invoiceId", invoice.getId());
+      map.put("status", payment.getStatus());
+      map.put("amountCents", payment.getAmountCents());
+      return objectMapper.writeValueAsString(map);
+    } catch (Exception e) {
+      throw new ApiException("INTERNAL_SERVER_ERROR", "failed to build response body");
+    }
   }
 
   private String buildWebhookPayload(Payment payment, Invoice invoice) {
-    String eventType = payment.getStatus() == PaymentStatus.SUCCEEDED ? "succeeded" : "failed";
-    return "{\"event\":\"payment.\"" + eventType + "\",\"invoiceId\":\"" + invoice.getId() + "\",\"paymentId\":\"" + payment.getId() + "\",\"amountCents\":" + payment.getAmountCents() + ",\"status\":\"" + payment.getStatus() + "\"}";
+    try {
+      Map<String, Object> map = new LinkedHashMap<>();
+      map.put("event", "payment." + (payment.getStatus() == PaymentStatus.SUCCEEDED ? "succeeded" : "failed"));
+      map.put("invoiceId", invoice.getId());
+      map.put("paymentId", payment.getId());
+      map.put("amountCents", payment.getAmountCents());
+      map.put("status", payment.getStatus());
+      return objectMapper.writeValueAsString(map);
+    } catch (Exception e) {
+      throw new ApiException("INTERNAL_SERVER_ERROR", "failed to build webhook payload");
+    }
   }
 
   private void saveToRedis(String idempotencyKey, String requestHash, IdempotencyKey idem) {
     String redisKey = REDIS_KEY_PREFIX + idempotencyKey;
-    String json = "{\"key\":\"" + idem.getKey() + "\",\"requestHash\":\"" + idem.getRequestHash() +
-        "\",\"responseStatus\":" + idem.getResponseStatus() + ",\"responseBody\":\"" + escape(idem.getResponseBody()) +
-        "\",\"expiresAt\":\"" + idem.getExpiresAt() + "\"}";
-    redisTemplate.opsForValue().set(redisKey, json, java.time.Duration.ofHours(24));
-  }
-
-  private String escape(String s) {
-    return s.replace("\\", "\\\\").replace("\"", "\\\"");
-  }
-
-  private String extractJsonField(String json, String field) {
-    String quotedPattern = "\"" + field + "\":\"";
-    int start = json.indexOf(quotedPattern);
-    if (start >= 0) {
-      start += quotedPattern.length();
-      int end = json.indexOf("\"", start);
-      return end < 0 ? "" : json.substring(start, end);
+    try {
+      Map<String, Object> map = new LinkedHashMap<>();
+      map.put("key", idem.getKey());
+      map.put("requestHash", idem.getRequestHash());
+      map.put("responseStatus", idem.getResponseStatus());
+      map.put("responseBody", idem.getResponseBody());
+      map.put("expiresAt", idem.getExpiresAt());
+      String json = objectMapper.writeValueAsString(map);
+      redisTemplate.opsForValue().set(redisKey, json, java.time.Duration.ofHours(24));
+    } catch (Exception e) {
+      throw new ApiException("INTERNAL_SERVER_ERROR", "failed to serialize idempotency record");
     }
-    String numericPattern = "\"" + field + "\":";
-    start = json.indexOf(numericPattern);
-    if (start >= 0) {
-      start += numericPattern.length();
-      int endComma = json.indexOf(",", start);
-      int endBrace = json.indexOf("}", start);
-      int end;
-      if (endComma < 0) {
-        end = endBrace;
-      } else if (endBrace < 0) {
-        end = endComma;
-      } else {
-        end = Math.min(endComma, endBrace);
-      }
-      return end < 0 ? json.substring(start) : json.substring(start, end);
-    }
-    return "";
   }
 
   private IdempotencyKey parseIdempotencyKey(String json) {
     try {
+      JsonNode node = objectMapper.readTree(json);
       IdempotencyKey idem = new IdempotencyKey();
-      idem.setKey(extractJsonField(json, "key"));
-      idem.setRequestHash(extractJsonField(json, "requestHash"));
-      idem.setResponseStatus(Integer.parseInt(extractJsonField(json, "responseStatus")));
-      idem.setResponseBody(extractJsonField(json, "responseBody"));
+      idem.setKey(node.get("key").asText());
+      idem.setRequestHash(node.get("requestHash").asText());
+      idem.setResponseStatus(node.get("responseStatus").asInt());
+      idem.setResponseBody(node.get("responseBody").asText());
       return idem;
     } catch (Exception e) {
       return null;

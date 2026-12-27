@@ -22,6 +22,7 @@ public class CustomerService {
 
   private static final String API_KEY_PREFIX = "sk_live_";
   private static final SecureRandom secureRandom = new SecureRandom();
+  private static final int MAX_API_KEY_RETRIES = 10;
 
   private final CustomerRepository customerRepository;
 
@@ -31,8 +32,7 @@ public class CustomerService {
       throw new ApiException("CONFLICT", "customer with email " + request.email() + " already exists");
     }
 
-    // Generate raw API key (returned once to the caller)
-    String rawApiKey = generateApiKey();
+    String rawApiKey = generateUniqueApiKey();
     String apiKeyHash = sha256(rawApiKey);
 
     Customer customer = new Customer();
@@ -44,7 +44,6 @@ public class CustomerService {
 
     Customer saved = customerRepository.save(customer);
 
-    // Return the raw API key in the response (only shown once)
     return new CustomerResponse(
         saved.getId(),
         saved.getEmail(),
@@ -63,8 +62,19 @@ public class CustomerService {
         customer.getId(),
         customer.getEmail(),
         customer.getName(),
-        null, // raw API key is never returned again after creation
+        null,
         customer.getCreatedAt());
+  }
+
+  private String generateUniqueApiKey() {
+    for (int i = 0; i < MAX_API_KEY_RETRIES; i++) {
+      String rawApiKey = generateApiKey();
+      String apiKeyHash = sha256(rawApiKey);
+      if (!customerRepository.existsByApiKeyHash(apiKeyHash)) {
+        return rawApiKey;
+      }
+    }
+    throw new ApiException("INTERNAL_SERVER_ERROR", "unable to generate a unique API key after " + MAX_API_KEY_RETRIES + " attempts");
   }
 
   private String generateApiKey() {

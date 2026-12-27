@@ -26,9 +26,6 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.http.HttpStatus;
-import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -82,6 +79,7 @@ class PaymentServiceTest {
 
   private UUID invoiceId;
   private UUID customerId;
+  private UUID callerCustomerId;
   private String idempotencyKey;
   private PayRequest payRequest;
   private Invoice invoice;
@@ -91,6 +89,7 @@ class PaymentServiceTest {
   void setUp() {
     invoiceId = UUID.randomUUID();
     customerId = UUID.randomUUID();
+    callerCustomerId = customerId;
     idempotencyKey = "idem-key-123";
     payRequest = new PayRequest(1000L);
 
@@ -99,6 +98,7 @@ class PaymentServiceTest {
     invoice.setCustomerId(customerId);
     invoice.setAmountCents(1000L);
     invoice.setStatus(Invoice.Status.OPEN);
+    invoice.setDueDate(LocalDateTime.now().plusDays(7));
 
     customer = new Customer();
     customer.setId(customerId);
@@ -108,11 +108,6 @@ class PaymentServiceTest {
 
     lenient().when(redisTemplate.opsForZSet()).thenReturn(zSetOps);
     lenient().when(redisTemplate.opsForValue()).thenReturn(valueOps);
-
-    // Set up request context with API key customer ID
-    var request = new MockHttpServletRequest();
-    request.setAttribute("billing.customerId", customerId);
-    RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
   }
 
   @Test
@@ -135,7 +130,7 @@ class PaymentServiceTest {
     lenient().when(idempotencyKeyRepository.save(any(IdempotencyKey.class))).thenAnswer(inv -> inv.getArgument(0));
     lenient().when(webhookEventRepository.save(any(WebhookEvent.class))).thenAnswer(inv -> inv.getArgument(0));
 
-    PayOutcome outcome = paymentService.payInvoice(invoiceId, idempotencyKey, payRequest);
+    PayOutcome outcome = paymentService.payInvoice(invoiceId, idempotencyKey, payRequest, callerCustomerId);
 
     assertThat(outcome.status()).isEqualTo(HttpStatus.OK);
     assertThat(outcome.response().status()).isEqualTo(PaymentStatus.SUCCEEDED);
@@ -157,7 +152,7 @@ class PaymentServiceTest {
 
     lenient().when(idempotencyKeyRepository.findByKey(idempotencyKey)).thenReturn(Optional.of(cached));
 
-    PayOutcome outcome = paymentService.payInvoice(invoiceId, idempotencyKey, payRequest);
+    PayOutcome outcome = paymentService.payInvoice(invoiceId, idempotencyKey, payRequest, callerCustomerId);
 
     assertThat(outcome.status()).isEqualTo(HttpStatus.OK);
     verify(invoiceRepository, never()).findByIdForUpdate(any());
@@ -181,7 +176,7 @@ class PaymentServiceTest {
 
     when(idempotencyKeyRepository.findByKey(idempotencyKey)).thenReturn(Optional.of(existing));
 
-    assertThatThrownBy(() -> paymentService.payInvoice(invoiceId, idempotencyKey, payRequest))
+    assertThatThrownBy(() -> paymentService.payInvoice(invoiceId, idempotencyKey, payRequest, callerCustomerId))
         .isInstanceOf(ApiException.class)
         .satisfies(ex -> assertThat(((ApiException) ex).getCode()).isEqualTo("CONFLICT"));
   }
@@ -201,7 +196,7 @@ class PaymentServiceTest {
     lenient().when(idempotencyKeyRepository.save(any(IdempotencyKey.class))).thenAnswer(inv -> inv.getArgument(0));
     lenient().when(webhookEventRepository.save(any(WebhookEvent.class))).thenAnswer(inv -> inv.getArgument(0));
 
-    paymentService.payInvoice(invoiceId, idempotencyKey, payRequest);
+    paymentService.payInvoice(invoiceId, idempotencyKey, payRequest, callerCustomerId);
 
     ArgumentCaptor<UUID> idCaptor = ArgumentCaptor.forClass(UUID.class);
     verify(invoiceRepository).findByIdForUpdate(idCaptor.capture());
@@ -223,7 +218,7 @@ class PaymentServiceTest {
     lenient().when(idempotencyKeyRepository.save(any(IdempotencyKey.class))).thenAnswer(inv -> inv.getArgument(0));
     lenient().when(webhookEventRepository.save(any(WebhookEvent.class))).thenAnswer(inv -> inv.getArgument(0));
 
-    PayOutcome outcome = paymentService.payInvoice(invoiceId, idempotencyKey, payRequest);
+    PayOutcome outcome = paymentService.payInvoice(invoiceId, idempotencyKey, payRequest, callerCustomerId);
 
     assertThat(outcome.status()).isEqualTo(HttpStatus.valueOf(402));
     assertThat(outcome.response().status()).isEqualTo(PaymentStatus.FAILED);
@@ -235,8 +230,21 @@ class PaymentServiceTest {
     when(idempotencyKeyRepository.findByKey(idempotencyKey)).thenReturn(Optional.empty());
     when(invoiceRepository.findByIdForUpdate(invoiceId)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> paymentService.payInvoice(invoiceId, idempotencyKey, payRequest))
+    assertThatThrownBy(() -> paymentService.payInvoice(invoiceId, idempotencyKey, payRequest, callerCustomerId))
         .isInstanceOf(ApiException.class)
         .satisfies(ex -> assertThat(((ApiException) ex).getCode()).isEqualTo("NOT_FOUND"));
+  }
+
+  @Test
+  void shouldThrowForbiddenWhenCallerDoesNotOwnInvoice() {
+    UUID otherCustomerId = UUID.randomUUID();
+    UUID otherCallerId = UUID.randomUUID();
+
+    when(idempotencyKeyRepository.findByKey(idempotencyKey)).thenReturn(Optional.empty());
+    when(invoiceRepository.findByIdForUpdate(invoiceId)).thenReturn(Optional.of(invoice));
+
+    assertThatThrownBy(() -> paymentService.payInvoice(invoiceId, idempotencyKey, payRequest, otherCallerId))
+        .isInstanceOf(ApiException.class)
+        .satisfies(ex -> assertThat(((ApiException) ex).getCode()).isEqualTo("FORBIDDEN"));
   }
 }
